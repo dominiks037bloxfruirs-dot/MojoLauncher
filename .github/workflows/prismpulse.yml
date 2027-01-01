@@ -1,7 +1,208 @@
 name: PrismPulse APK
 on: workflow_dispatch
 jobs:
+  visuals:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "21"}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: "8.10"}
+      - name: Visuals mods
+        run: |
+          mkdir -p src/main/java/prism src/main/resources
+          cat > settings.gradle <<'S'
+          pluginManagement { repositories { maven { url = "https://maven.fabricmc.net/" }; gradlePluginPortal() } }
+          rootProject.name = "prismvisuals"
+          S
+          cat > build.gradle <<'G'
+          plugins { id "fabric-loom" version "1.7.4" }
+          version = "0.1"
+          dependencies {
+              minecraft "com.mojang:minecraft:1.21.1"
+              mappings "net.fabricmc:yarn:1.21.1+build.3:v2"
+              modImplementation "net.fabricmc:fabric-loader:0.16.9"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:0.102.0+1.21.1"
+          }
+          tasks.withType(JavaCompile).configureEach { options.release = 21; options.encoding = "UTF-8" }
+          G
+          cat > src/main/resources/fabric.mod.json <<'M'
+          {"schemaVersion":1,"id":"prismvisuals","version":"0.1","name":"PrismPulse Visuals","environment":"client","entrypoints":{"client":["prism.V"]},"depends":{"minecraft":"1.21.1","fabric-api":"*"}}
+          M
+          cat > src/main/java/prism/V.java <<'VJ'
+          package prism;
+
+          import java.io.*;
+          import java.nio.file.*;
+          import java.util.Properties;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+          import net.fabricmc.fabric.api.client.screen.v1.Screens;
+          import net.fabricmc.loader.api.FabricLoader;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.screen.GameMenuScreen;
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.gui.widget.ButtonWidget;
+          import net.minecraft.client.option.KeyBinding;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.particle.*;
+          import net.minecraft.text.Text;
+          import org.joml.Vector3f;
+          import org.lwjgl.glfw.GLFW;
+
+          public class V implements ClientModInitializer {
+              static final String[][] NAMES = {
+                  {"Sky Aurora", "OFF", "Polar Sky", "Galaxy Sky", "Crystal Sky"},
+                  {"Trail", "OFF", "Ice Trail", "Neon Trail", "Star Trail"},
+                  {"Jump Circle", "OFF", "Frost Ring", "Pulse Ring", "Energy Ring"},
+                  {"Aura", "OFF", "Ice Aura", "Galaxy Aura", "Electric Aura"}};
+              static final String[] COLORS = {"Auto", "Cyan", "Violets", "Zils", "Rozā", "Zaļš", "Balts"};
+              static final int[] RGB = {0, 0x00E5FF, 0x7C4DFF, 0x3D5AFE, 0xFF4DD2, 0x4DFF9A, 0xFFFFFF};
+              static final int[] mode = new int[4], color = new int[4], power = {1, 1, 1, 1};
+              static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("prismpulse.properties");
+              boolean wasGround = true;
+              int age, pulse = -1;
+              double lastX, lastZ, ringX, ringY, ringZ;
+
+              public void onInitializeClient() {
+                  load();
+                  KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                          "PrismPulse Visuals", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, "PrismPulse"));
+                  ClientTickEvents.END_CLIENT_TICK.register(c -> {
+                      while (key.wasPressed()) c.setScreen(new Menu(null));
+                      if (c.world != null && c.player != null && !c.isPaused()) tick(c);
+                  });
+                  ScreenEvents.AFTER_INIT.register((c, screen, w, h) -> {
+                      if (screen instanceof GameMenuScreen)
+                          Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("Visuals"),
+                                  b -> c.setScreen(new Menu(screen))).dimensions(8, 8, 80, 20).build());
+                  });
+              }
+
+              static ParticleEffect dust(int cat, int auto, float size) {
+                  int c = color[cat] == 0 ? auto : RGB[color[cat]];
+                  return new DustParticleEffect(new Vector3f((c >> 16 & 255) / 255f, (c >> 8 & 255) / 255f, (c & 255) / 255f), size);
+              }
+
+              static void put(MinecraftClient c, ParticleEffect p, double x, double y, double z) {
+                  c.world.addParticle(p, x, y, z, 0, 0, 0);
+              }
+
+              static void ring(MinecraftClient c, ParticleEffect p, double x, double y, double z, double r, int n) {
+                  for (int i = 0; i < n; i++) {
+                      double a = Math.PI * 2 * i / n;
+                      put(c, p, x + Math.cos(a) * r, y, z + Math.sin(a) * r);
+                  }
+              }
+
+              void tick(MinecraftClient c) {
+                  age++;
+                  double x = c.player.getX(), y = c.player.getY(), z = c.player.getZ();
+                  if (mode[0] > 0 && age % 8 == 0) {
+                      int[] auto = {0x35FFC0, 0x8A4DFF, 0x7FE9FF};
+                      for (int band = 0; band < 2; band++)
+                          for (int i = -10; i <= 10; i += 4 - power[0])
+                              for (int h = 0; h < 3; h++)
+                                  put(c, dust(0, auto[(mode[0] - 1 + band) % 3], 4f), x + i * 1.5,
+                                          y + 14 + h * 1.2 + band * 2 + Math.sin(i * 0.4 + age * 0.03),
+                                          z - 8 + band * 14 + Math.cos(i * 0.3 + age * 0.02) * 3);
+                  }
+                  boolean moving = Math.abs(x - lastX) + Math.abs(z - lastZ) > 0.05;
+                  lastX = x;
+                  lastZ = z;
+                  if (mode[1] > 0 && moving) {
+                      int[] auto = {0xAEEBFF, 0x00FFD5, 0xFFE66D};
+                      for (int i = 0; i < power[1]; i++)
+                          put(c, dust(1, auto[mode[1] - 1], 1.2f), x + Math.random() * 0.4 - 0.2, y + 0.15 + i * 0.2, z + Math.random() * 0.4 - 0.2);
+                      if (mode[1] == 1) put(c, ParticleTypes.SNOWFLAKE, x, y + 0.2, z);
+                      if (mode[1] == 3 && age % 3 == 0) put(c, ParticleTypes.END_ROD, x, y + 0.4, z);
+                  }
+                  boolean ground = c.player.isOnGround();
+                  if (mode[2] > 0 && wasGround && !ground && c.player.getVelocity().y > 0) {
+                      pulse = 0;
+                      ringX = x;
+                      ringY = y + 0.05;
+                      ringZ = z;
+                  }
+                  wasGround = ground;
+                  if (pulse >= 0 && mode[2] > 0) {
+                      int[] auto = {0xCFF4FF, 0xB04DFF, 0x00E5FF};
+                      double r = mode[2] == 2 ? 0.5 + pulse * 0.25 : 1.1;
+                      if (mode[2] == 2 || pulse == 0) ring(c, dust(2, auto[mode[2] - 1], 1f), ringX, ringY, ringZ, r, 16 * power[2]);
+                      if (pulse == 0 && mode[2] == 1) ring(c, ParticleTypes.SNOWFLAKE, ringX, ringY, ringZ, 0.8, 12);
+                      if (pulse == 0 && mode[2] == 3) ring(c, ParticleTypes.ELECTRIC_SPARK, ringX, ringY + 0.1, ringZ, 1.2, 20);
+                      if (++pulse > 6) pulse = -1;
+                  }
+                  if (mode[3] > 0 && age % 2 == 0) {
+                      int[] auto = {0xBDEFFF, 0x9B5CFF, 0x4DD2FF};
+                      for (int i = 0; i < power[3] + 1; i++) {
+                          double a = age * 0.15 + Math.PI * 2 * i / (power[3] + 1);
+                          double px = x + Math.cos(a) * 0.9, py = y + 1 + Math.sin(a * 0.7) * 0.8, pz = z + Math.sin(a) * 0.9;
+                          put(c, dust(3, auto[mode[3] - 1], 0.8f), px, py, pz);
+                          if (age % 6 == 0) put(c, mode[3] == 1 ? ParticleTypes.SNOWFLAKE
+                                  : mode[3] == 2 ? ParticleTypes.END_ROD : ParticleTypes.ELECTRIC_SPARK, px, py, pz);
+                      }
+                  }
+              }
+
+              static void load() {
+                  Properties p = new Properties();
+                  try (Reader r = Files.newBufferedReader(FILE)) {
+                      p.load(r);
+                      for (int i = 0; i < 4; i++) {
+                          mode[i] = Math.floorMod(Integer.parseInt(p.getProperty("mode" + i, "0")), 4);
+                          color[i] = Math.floorMod(Integer.parseInt(p.getProperty("color" + i, "0")), 7);
+                          power[i] = 1 + Math.floorMod(Integer.parseInt(p.getProperty("power" + i, "1")) - 1, 3);
+                      }
+                  } catch (Exception ignored) { }
+              }
+
+              static void save() {
+                  Properties p = new Properties();
+                  for (int i = 0; i < 4; i++) {
+                      p.setProperty("mode" + i, "" + mode[i]);
+                      p.setProperty("color" + i, "" + color[i]);
+                      p.setProperty("power" + i, "" + power[i]);
+                  }
+                  try (Writer w = Files.newBufferedWriter(FILE)) { p.store(w, "PrismPulse"); }
+                  catch (IOException ignored) { }
+              }
+
+              static class Menu extends Screen {
+                  final Screen parent;
+                  Menu(Screen parent) { super(Text.literal("PrismPulse Visuals")); this.parent = parent; }
+
+                  @Override protected void init() {
+                      int left = width / 2 - 155;
+                      for (int i = 0; i < 4; i++) {
+                          int n = i, y = 30 + i * 24;
+                          button(NAMES[n][0] + ": " + NAMES[n][mode[n] + 1], left, y, 160, () -> mode[n] = (mode[n] + 1) % 4);
+                          button(COLORS[color[n]], left + 165, y, 70, () -> color[n] = (color[n] + 1) % 7);
+                          button("Jauda " + power[n], left + 240, y, 70, () -> power[n] = power[n] % 3 + 1);
+                      }
+                      button("Gatavs", width / 2 - 60, 132, 120, null);
+                  }
+
+                  void button(String label, int x, int y, int w, Runnable action) {
+                      addDrawableChild(ButtonWidget.builder(Text.literal(label), b -> {
+                          if (action == null) close();
+                          else { action.run(); save(); clearAndInit(); }
+                      }).dimensions(x, y, w, 20).build());
+                  }
+
+                  @Override public void close() { client.setScreen(parent); }
+              }
+          }
+          VJ
+          gradle build
+          cp build/libs/prismvisuals-0.1.jar prismvisuals.jar
+      - uses: actions/upload-artifact@v4
+        with: {name: PrismVisuals, path: prismvisuals.jar}
   build:
+    needs: visuals
+    if: always()
     runs-on: ubuntu-22.04
     env:
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
@@ -9,6 +210,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: {name: PrismVisuals, path: app_mojo/src/main/assets}
       - uses: dawidd6/action-download-artifact@v6
         continue-on-error: true
         with: {repo: MojoLauncher/LTW, workflow: android.yml, workflow_conclusion: success, name: output-aar, path: app_mojo/libs}
@@ -98,8 +302,26 @@ jobs:
                           if (id.toLowerCase(Locale.ROOT).contains(loaders[i])) loader.setSelection(i);
                   }
                   setContentView(root);
+                  if (target != null && profile != null && String.valueOf(profile.versionId).contains("fabric")
+                          && String.valueOf(profile.versionId).endsWith("1.21.1")) visuals();
                   go.setOnClickListener(v -> search());
                   view.setOnItemClickListener((p, v, i, id) -> download(ids.get(i)));
+              }
+
+              void visuals() {
+                  new Thread(() -> {
+                      try (InputStream in = getAssets().open("prismvisuals.jar")) {
+                          File dir = new File(target, "mods");
+                          dir.mkdirs();
+                          try (OutputStream out = new FileOutputStream(new File(dir, "prismvisuals.jar"))) {
+                              byte[] buf = new byte[65536];
+                              for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                          }
+                          game = "1.21.1"; kind = "mod"; load = "fabric";
+                          install("P7dR8mSH", new HashSet<>());
+                          toast("PrismPulse Visuals ieinstalēts");
+                      } catch (Exception e) { toast("Visuals: " + e.getMessage()); }
+                  }).start();
               }
 
               Spinner spinner(String... items) {
@@ -247,6 +469,23 @@ jobs:
                   (res/f'mipmap-anydpi-v26/{n}.xml').write_text(f'<adaptive-icon {NS}><background android:drawable="@drawable/pp_bg"/><foreground><inset android:drawable="@drawable/pp_icon" android:inset="12%"/></foreground></adaptive-icon>')
               (res/'drawable/ic_mojo_full.xml').unlink(missing_ok=True)
               shutil.copy('ikona.png', res / 'drawable/ic_mojo_full.png')
+          PY
+      - name: PrismPulse profili
+        run: |
+          python3 - <<'PY'
+          import re, pathlib as P
+          res = P.Path('app_mojo/src/main/res')
+          NS = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+          def shape(a, b, r): return f'<shape {NS}><gradient android:startColor="{a}" android:endColor="{b}"/><corners android:radius="{r}dp"/><stroke android:width="1dp" android:color="#8BE9F5"/></shape>'
+          for old in res.glob('drawable*/mine_button_background.*'): old.unlink()
+          (res/'drawable/mine_button_background.xml').write_text(f'<selector {NS}><item android:state_pressed="true">{shape("#3D5AFE","#3D5AFE",18)}</item><item>{shape("#00B8D4","#7C4DFF",18)}</item></selector>')
+          (res/'drawable/pp_profile.xml').write_text(shape('#E61B2352', '#E6311B6B', 16))
+          for f in res.glob('layout*/fragment_launcher.xml'):
+              t = f.read_text()
+              t = re.sub(r'<[^<]*?android:id="@\+id/mc_version_spinner"[^<]*?/>', lambda m: re.sub(r'\s+android:background="[^"]*"', '', m.group(0)).replace('android:id="@+id/mc_version_spinner"', 'android:id="@+id/mc_version_spinner" android:background="@drawable/pp_profile"'), t)
+              f.write_text(t)
+          c = res / 'values/colors.xml'
+          c.write_text(re.sub(r'(name="background_bottom_bar">)[^<]*', r'\g<1>#99111944', c.read_text()))
           PY
       - name: PrismPulse fons
         run: |
