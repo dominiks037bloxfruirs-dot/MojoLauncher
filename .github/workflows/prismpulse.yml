@@ -222,6 +222,21 @@ jobs:
           (res/'drawable/ic_mojo_full.webp').unlink(missing_ok=True)
           (res/'drawable/ic_mojo_full.xml').write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#00E5FF" android:pathData="M54,16L22,86L54,70z"/><path android:fillColor="#7C4DFF" android:pathData="M54,16L86,86L54,70z"/><path android:fillColor="#3D5AFE" android:pathData="M22,86L54,70L86,86z"/></vector>')
           PY
+      - name: PrismPulse fons
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageOps, ImageEnhance
+          import pathlib as P
+          src = P.Path('fons.png')
+          if src.exists():
+              res = P.Path('app_mojo/src/main/res')
+              img = ImageOps.fit(Image.open(src).convert('RGB'), (1080, 1640))
+              d = res / 'drawable-nodpi'; d.mkdir(exist_ok=True)
+              ImageEnhance.Brightness(img).enhance(0.7).save(d / 'pp_wall.png')
+              for f in res.glob('layout*/fragment_launcher.xml'):
+                  f.write_text(f.read_text().replace('"@color/background_app"', '"@drawable/pp_wall"', 1))
+          PY
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: "8.14.5"}
       - uses: actions/setup-java@v4
