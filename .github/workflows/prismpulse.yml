@@ -1,0 +1,49 @@
+name: PrismPulse APK
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with: {repo: MojoLauncher/LTW, workflow: android.yml, workflow_conclusion: success, name: output-aar, path: app_mojo/libs}
+      - name: PrismPulse dizains
+        run: |
+          python3 - <<'PY'
+          import re, pathlib as P
+          res = P.Path('app_mojo/src/main/res')
+          P.Path('app_mojo/src/debug/res/values/polar.xml').unlink(missing_ok=True)
+          for f in res.glob('values*/strings.xml'):
+              t = f.read_text(encoding='utf-8')
+              t = re.sub(r'(<string name="app(_short)?_name"[^>]*>).*?(</string>)', r'\1PrismPulse\3', t)
+              f.write_text(t, encoding='utf-8')
+          c = res / 'values/colors.xml'
+          t = c.read_text()
+          for k, v in dict(minebutton_color='#7C4DFF', minebutton_secondary='#1B2352', background_app='#0A0F2C',
+                           background_overlay='#27316B', background_status_bar='#0D1438',
+                           background_bottom_bar='#111944', secondary_text='#8BE9F5').items():
+              t = re.sub(f'(name="{k}">)[^<]*', rf'\g<1>{v}', t)
+          c.write_text(t)
+          ns = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+          vec = f'<vector {ns} android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">'
+          def path(color, d): return f'<path android:fillColor="{color}" android:pathData="{d}"/>'
+          d = res / 'drawable'; d.mkdir(exist_ok=True)
+          (d/'pp_bg.xml').write_text(vec + path('#0A0F2C', 'M0,0h108v108h-108z') + '</vector>')
+          (d/'pp_fg.xml').write_text(vec + path('#00E5FF', 'M54,24L30,78L54,66z') + path('#7C4DFF', 'M54,24L78,78L54,66z') + path('#3D5AFE', 'M30,78L54,66L78,78z') + '</vector>')
+          for n in ('ic_launcher', 'ic_launcher_round'):
+              (res/f'mipmap-anydpi-v26/{n}.xml').write_text(f'<adaptive-icon {ns}><background android:drawable="@drawable/pp_bg"/><foreground android:drawable="@drawable/pp_fg"/></adaptive-icon>')
+          PY
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: "8.14.5"}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - run: |
+          gradle :app_mojo:assembleFullDebug
+          cp app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk PrismPulse.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: PrismPulse, path: PrismPulse.apk}
