@@ -38,6 +38,190 @@ jobs:
           for n in ('ic_launcher', 'ic_launcher_round'):
               (res/f'mipmap-anydpi-v26/{n}.xml').write_text(f'<adaptive-icon {ns}><background android:drawable="@drawable/pp_bg"/><foreground android:drawable="@drawable/pp_fg"/></adaptive-icon>')
           PY
+      - name: PrismPulse tirgus
+        run: |
+          mkdir -p app_mojo/src/main/java/prism
+          cat > app_mojo/src/main/java/prism/Market.java <<'JAVA'
+          package prism;
+
+          import android.app.*;
+          import git.artdeell.mojo.Tools;
+          import git.artdeell.mojo.instances.*;
+          import java.util.regex.*;
+          import android.os.*;
+          import android.net.Uri;
+          import android.view.View;
+          import android.widget.*;
+          import org.json.*;
+          import java.io.*;
+          import java.net.*;
+          import java.util.*;
+
+          public class Market extends Activity {
+              EditText query, version;
+              Spinner type, loader;
+              ArrayAdapter<String> list;
+              final List<String> ids = new ArrayList<>();
+              String kind = "mod", game = "", load = "fabric";
+
+              File target;
+
+              @Override public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(0xFF0A0F2C);
+                  root.setFitsSystemWindows(true);
+                  type = spinner("mod", "resourcepack", "shader");
+                  loader = spinner("fabric", "forge", "neoforge", "quilt");
+                  query = field("Meklēt", "");
+                  version = field("Minecraft versija", "1.21.1");
+                  Button go = new Button(this);
+                  go.setText("Meklēt Modrinth");
+                  ListView view = new ListView(this);
+                  list = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+                  view.setAdapter(list);
+                  for (View v : new View[]{type, loader, query, version, go, view}) root.addView(v);
+                  Tools.initStorageConstants(this);
+                  Instance profile = Instances.loadSelectedInstance();
+                  if (profile != null) {
+                      target = profile.getGameDirectory();
+                      String id = String.valueOf(profile.versionId);
+                      TextView info = new TextView(this);
+                      info.setText("Profils: " + profile.name + " (" + id + ")");
+                      info.setTextColor(0xFF8BE9F5);
+                      root.addView(info, 0);
+                      Matcher m = Pattern.compile("(?<![\\d.])(1\\.\\d{1,2}(\\.\\d+)?|[2-9]\\d\\.\\d+(\\.\\d+)?)$").matcher(id);
+                      if (m.find()) version.setText(m.group(1));
+                      String[] loaders = {"fabric", "forge", "neoforge", "quilt"};
+                      for (int i = 0; i < loaders.length; i++)
+                          if (id.toLowerCase(Locale.ROOT).contains(loaders[i])) loader.setSelection(i);
+                  }
+                  setContentView(root);
+                  go.setOnClickListener(v -> search());
+                  view.setOnItemClickListener((p, v, i, id) -> download(ids.get(i)));
+              }
+
+              Spinner spinner(String... items) {
+                  Spinner s = new Spinner(this);
+                  s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items));
+                  s.setBackgroundColor(0xFF7C4DFF);
+                  return s;
+              }
+
+              EditText field(String hint, String text) {
+                  EditText e = new EditText(this);
+                  e.setHint(hint);
+                  e.setText(text);
+                  e.setSingleLine();
+                  e.setTextColor(0xFFFFFFFF);
+                  e.setHintTextColor(0xFF8BE9F5);
+                  return e;
+              }
+
+              static String get(String url) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                  c.setRequestProperty("User-Agent", "PrismPulse/0.1");
+                  c.setConnectTimeout(15000);
+                  c.setReadTimeout(15000);
+                  try (Scanner s = new Scanner(c.getInputStream(), "UTF-8")) {
+                      return s.useDelimiter("\\A").next();
+                  } finally { c.disconnect(); }
+              }
+
+              void toast(String s) {
+                  runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show());
+              }
+
+              void search() {
+                  kind = type.getSelectedItem().toString();
+                  load = loader.getSelectedItem().toString();
+                  game = version.getText().toString().trim();
+                  String q = query.getText().toString();
+                  list.clear();
+                  ids.clear();
+                  new Thread(() -> {
+                      try {
+                          String f = "[[\"project_type:" + kind + "\"],[\"versions:" + game + "\"]"
+                                  + (kind.equals("mod") ? ",[\"categories:" + load + "\"]" : "") + "]";
+                          JSONArray hits = new JSONObject(get("https://api.modrinth.com/v2/search?limit=30&query="
+                                  + Uri.encode(q) + "&facets=" + Uri.encode(f))).getJSONArray("hits");
+                          runOnUiThread(() -> {
+                              list.clear();
+                              ids.clear();
+                              for (int i = 0; i < hits.length(); i++) {
+                                  JSONObject h = hits.optJSONObject(i);
+                                  ids.add(h.optString("project_id"));
+                                  list.add(h.optString("title"));
+                              }
+                              if (ids.isEmpty()) toast("Nekas netika atrasts");
+                          });
+                      } catch (Exception e) { toast("Kļūda: " + e.getMessage()); }
+                  }).start();
+              }
+
+              void download(String id) {
+                  new Thread(() -> {
+                      try { install(id, new HashSet<>()); }
+                      catch (Exception e) { toast("Kļūda: " + e.getMessage()); }
+                  }).start();
+              }
+
+              void install(String id, Set<String> seen) throws Exception {
+                          if (!seen.add(id)) return;
+                          String u = "https://api.modrinth.com/v2/project/" + id + "/version?game_versions="
+                                  + Uri.encode("[\"" + game + "\"]");
+                          if (kind.equals("mod")) u += "&loaders=" + Uri.encode("[\"" + load + "\"]");
+                          JSONArray all = new JSONArray(get(u));
+                          if (all.length() == 0) { toast("Šai versijai nav faila: " + id); return; }
+                          JSONArray deps = all.getJSONObject(0).optJSONArray("dependencies");
+                          for (int i = 0; deps != null && i < deps.length(); i++) {
+                              JSONObject d = deps.getJSONObject(i);
+                              if (d.optString("dependency_type").equals("required") && !d.isNull("project_id"))
+                                  install(d.getString("project_id"), seen);
+                          }
+                          JSONArray files = all.getJSONObject(0).getJSONArray("files");
+                          JSONObject file = files.getJSONObject(0);
+                          for (int i = 0; i < files.length(); i++)
+                              if (files.getJSONObject(i).optBoolean("primary")) file = files.getJSONObject(i);
+                          String name = new File(file.getString("filename")).getName();
+                          if (target == null) { toast("Vispirms izveido profilu"); return; }
+                          File dir = new File(target, kind.equals("mod") ? "mods" : kind.equals("shader") ? "shaderpacks" : "resourcepacks");
+                          if (!dir.isDirectory() && !dir.mkdirs()) { toast("Nevar izveidot mapi"); return; }
+                          toast("Lejupielādē: " + name);
+                          File part = new File(dir, name + ".part");
+                          try (InputStream in = new URL(file.getString("url")).openStream();
+                               OutputStream out = new FileOutputStream(part)) {
+                              byte[] buf = new byte[65536];
+                              for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                          }
+                          if (!part.renameTo(new File(dir, name))) { toast("Neizdevās saglabāt"); return; }
+                          toast("Instalēts profilā: " + name);
+              }
+          }
+          JAVA
+          python3 - <<'PY'
+          import pathlib as P
+          m = P.Path('app_mojo/src/main/AndroidManifest.xml')
+          a = '<activity android:name="prism.Market" android:label="PrismPulse Market" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>'
+          m.write_text(m.read_text().replace('</application>', a + '</application>'))
+          PY
+      - name: PrismPulse izvelne
+        run: |
+          python3 - <<'PY'
+          import re, pathlib as P
+          res = P.Path('app_mojo/src/main/res')
+          for f in res.glob('values*/strings.xml'):
+              t = f.read_text(encoding='utf-8')
+              f.write_text(t.replace('MJLauncher', 'PrismPulse').replace('MojoLauncher', 'PrismPulse'), encoding='utf-8')
+          for f in res.glob('layout*/fragment_launcher.xml'):
+              t = f.read_text(encoding='utf-8')
+              for i in ('news_button', 'social_media_button', 'social_divider'):
+                  t = t.replace(f'android:id="@+id/{i}"', f'android:id="@+id/{i}" android:visibility="gone"')
+              f.write_text(t, encoding='utf-8')
+          (res/'drawable/ic_mojo_full.webp').unlink(missing_ok=True)
+          (res/'drawable/ic_mojo_full.xml').write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#00E5FF" android:pathData="M54,16L22,86L54,70z"/><path android:fillColor="#7C4DFF" android:pathData="M54,16L86,86L54,70z"/><path android:fillColor="#3D5AFE" android:pathData="M22,86L54,70L86,86z"/></vector>')
+          PY
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: "8.14.5"}
       - uses: actions/setup-java@v4
