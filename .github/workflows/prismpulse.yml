@@ -203,7 +203,7 @@ jobs:
           python3 - <<'PY'
           import pathlib as P
           m = P.Path('app_mojo/src/main/AndroidManifest.xml')
-          a = '<activity android:name="prism.Market" android:label="PrismPulse Market" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>'
+          a = '<activity android:name="prism.Market" android:label="PrismPulse Market" android:exported="false"></activity>'
           m.write_text(m.read_text().replace('</application>', a + '</application>'))
           PY
       - name: PrismPulse izvelne
@@ -221,6 +221,32 @@ jobs:
               f.write_text(t, encoding='utf-8')
           (res/'drawable/ic_mojo_full.webp').unlink(missing_ok=True)
           (res/'drawable/ic_mojo_full.xml').write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#00E5FF" android:pathData="M54,16L22,86L54,70z"/><path android:fillColor="#7C4DFF" android:pathData="M54,16L86,86L54,70z"/><path android:fillColor="#3D5AFE" android:pathData="M22,86L54,70L86,86z"/></vector>')
+          PY
+      - name: PrismPulse lodzins un ikona
+        run: |
+          python3 - <<'PY'
+          import re, shutil, pathlib as P
+          main = P.Path('app_mojo/src/main'); res = main / 'res'
+          NS = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+          (res/'drawable/pp_card.xml').write_text(f'<shape {NS}><gradient android:startColor="#CC00B8D4" android:endColor="#CC7C4DFF"/><corners android:radius="16dp"/><stroke android:width="1dp" android:color="#8BE9F5"/></shape>')
+          def card(m):
+              b = m.group(0).replace(' android:visibility="gone"', '')
+              b = b.replace('"@string/mcl_tab_wiki"', '"PrismPulse Market" android:background="@drawable/pp_card" android:layout_margin="8dp"')
+              return b.replace('app:layout_constraintEnd_toStartOf="@id/social_divider"', 'app:layout_constraintEnd_toEndOf="parent"')
+          for f in res.glob('layout*/fragment_launcher.xml'):
+              f.write_text(re.sub(r'<com\.kdt\.mcgui\.LauncherMenuButton[^<]*?@\+id/news_button[^<]*?/>', card, f.read_text()))
+          j = main / 'java/git/artdeell/mojo/fragments/MainMenuFragment.java'
+          t = j.read_text()
+          old = 'Tools.openURL(requireActivity(), Tools.URL_HOME)'
+          assert old in t
+          j.write_text(t.replace(old, 'startActivity(new Intent(requireContext(), prism.Market.class))', 1))
+          if P.Path('ikona.png').exists():
+              d = res / 'drawable-nodpi'; d.mkdir(exist_ok=True)
+              shutil.copy('ikona.png', d / 'pp_icon.png')
+              for n in ('ic_launcher', 'ic_launcher_round'):
+                  (res/f'mipmap-anydpi-v26/{n}.xml').write_text(f'<adaptive-icon {NS}><background android:drawable="@drawable/pp_bg"/><foreground><inset android:drawable="@drawable/pp_icon" android:inset="12%"/></foreground></adaptive-icon>')
+              (res/'drawable/ic_mojo_full.xml').unlink(missing_ok=True)
+              shutil.copy('ikona.png', res / 'drawable/ic_mojo_full.png')
           PY
       - name: PrismPulse fons
         run: |
